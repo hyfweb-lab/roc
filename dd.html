@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>正态分布与ROC分析</title>
+<script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    display: flex;
+    flex-direction: row;
+    margin: 20px;
+  }
+  #controls {
+    width: 250px;
+    margin-right: 20px;
+  }
+  #plots {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  #mainPlot, #rocPlot {
+    width: 100%;
+    height: 400px;
+  }
+  #stats {
+    margin-top: 10px;
+  }
+</style>
+</head>
+<body>
+
+<div id="controls">
+  <h3>参数设置</h3>
+  <div>
+    <b>分布1</b><br>
+    均值：<input type="number" id="mu1" value="0" step="0.1" /><br>
+    标准差：<input type="number" id="sigma1" value="1" step="0.1" /><br>
+  </div>
+  <div>
+    <b>分布2</b><br>
+    均值：<input type="number" id="mu2" value="2" step="0.1" /><br>
+    标准差：<input type="number" id="sigma2" value="1" step="0.1" /><br>
+  </div>
+  <button onclick="generateData()">生成数据</button>
+</div>
+
+<div id="plots">
+  <div id="mainPlot"></div>
+  <div id="stats">
+    阈值：<span id="thresholdDisplay">0.5</span> &nbsp;&nbsp;
+    灵敏度：<span id="sensitivityDisplay">0</span> &nbsp;&nbsp;
+    特异度：<span id="specificityDisplay">0</span>
+  </div>
+  <div id="rocPlot"></div>
+</div>
+
+<script>
+let sample1 = [], sample2 = [];
+let currentThreshold = 0.5;
+
+// 生成样本数据
+function generateSamples(mu, sigma, size=1000) {
+  const samples = [];
+  for (let i=0; i<size; i++) {
+    let u=0, v=0;
+    while(u===0) u=Math.random();
+    while(v===0) v=Math.random();
+    const z = Math.sqrt(-2*Math.log(u)) * Math.cos(2*Math.PI*v);
+    samples.push(mu + sigma*z);
+  }
+  return samples;
+}
+
+// 生成正态PDF数据，用于绘图
+function generatePDF(mu, sigma, range=[-10,10], num=200) {
+  const data = [];
+  const [xMin, xMax] = range;
+  for(let i=0; i<num; i++) {
+    const x = xMin + i*(xMax - xMin)/num;
+    const y = (1/(sigma*Math.sqrt(2*Math.PI))) * Math.exp(-0.5*((x - mu)/sigma)**2);
+    data.push({x, y});
+  }
+  return data;
+}
+
+// 生成样本数据
+function generateData() {
+  const mu1 = parseFloat(document.getElementById('mu1').value);
+  const sigma1 = parseFloat(document.getElementById('sigma1').value);
+  const mu2 = parseFloat(document.getElementById('mu2').value);
+  const sigma2 = parseFloat(document.getElementById('sigma2').value);
+
+  sample1 = generateSamples(mu1, sigma1);
+  sample2 = generateSamples(mu2, sigma2);
+  drawDistribution(mu1, sigma1, mu2, sigma2);
+  updateROC();
+}
+
+// 绘制两个正态分布的密度函数
+function drawDistribution(mu1, sigma1, mu2, sigma2) {
+  const range = [-4, 4]; // 根据参数范围调整
+  const pdf1 = generatePDF(mu1, sigma1, range);
+  const pdf2 = generatePDF(mu2, sigma2, range);
+  const trace1 = {
+    x: pdf1.map(p=>p.x),
+    y: pdf1.map(p=>p.y),
+    mode: 'lines',
+    name: '分布1',
+    line: { color: 'blue' }
+  };
+  const trace2 = {
+    x: pdf2.map(p=>p.x),
+    y: pdf2.map(p=>p.y),
+    mode: 'lines',
+    name: '分布2',
+    line: { color: 'red' }
+  };
+
+  // 画阈值线（后面会修改）
+  const shape = {
+    type: 'line',
+    x0: currentThreshold,
+    y0: 0,
+    x1: currentThreshold,
+    y1: Math.max(...pdf1.map(p=>p.y).concat(pdf2.map(p=>p.y))),
+    line: { color: 'green', width: 2, dash: 'dash' },
+    xref: 'x',
+    yref: 'y'
+  };
+
+  Plotly.newPlot('mainPlot', [trace1, trace2], {
+    title: '两个正态分布的密度曲线',
+    xaxis: { title: '数值' },
+    yaxis: { title: '密度' },
+    shapes: [shape]
+  });
+}
+
+// 计算敏感度、特异度
+function computeMetrics(threshold, s1, s2) {
+  let TP=0, FN=0, FP=0, TN=0;
+  for (const v of s1) {
+    if (v >= threshold) TP++; else FN++;
+  }
+  for (const v of s2) {
+    if (v >= threshold) FP++; else TN++;
+  }
+  const sensitivity = TP / (TP + FN);
+  const specificity = TN / (TN + FP);
+  return {sensitivity, specificity};
+}
+
+// 更新ROC曲线和指标
+function updateROC() {
+  if (sample1.length===0 || sample2.length===0) return;
+  // 当前阈值
+  const threshold = currentThreshold;
+  document.getElementById('thresholdDisplay').innerText = threshold.toFixed(2);
+  // 计算指标
+  const res = computeMetrics(threshold, sample1, sample2);
+  document.getElementById('sensitivityDisplay').innerText = res.sensitivity.toFixed(3);
+  document.getElementById('specificityDisplay').innerText = res.specificity.toFixed(3);
+
+  // 绘制ROC曲线：所有阈值的TPR和FPR
+  const thresholds = [];
+  for (let t=-3; t<=3; t+=0.02) {
+    thresholds.push(t);
+  }
+  const tprs = [], fprs = [];
+  for (const t of thresholds) {
+    const m = computeMetrics(t, sample1, sample2);
+    tprs.push(m.sensitivity);
+    fprs.push(1 - m.specificity);
+  }
+
+  // 画ROC
+  const rocTrace = {
+    x: fprs,
+    y: tprs,
+    mode:'lines+markers',
+    name:'ROC',
+    line: { color: 'orange' }
+  };
+  // 在ROC图中标注当前点
+  const currentPoint = {
+    x: [1 - res.specificity],
+    y: [res.sensitivity],
+    mode: 'markers',
+    marker: { color:'blue', size:8, symbol:'circle' },
+    name:'当前阈值'
+  };
+
+  Plotly.newPlot('rocPlot', [rocTrace, currentPoint], {
+    title: 'ROC曲线',
+    xaxis: { title: '1 - 特异度 (FPR)' },
+    yaxis: { title: '敏感度 (TPR)' }
+  });
+}
+
+// 监听滑块调整阈值
+const slider = document.getElementById('thresholdSlider');
+slider.oninput = function() {
+  currentThreshold = parseFloat(this.value);
+  document.getElementById('thresholdDisplay').innerText = currentThreshold.toFixed(2);
+  // 重新绘制分布线
+  const mu1 = parseFloat(document.getElementById('mu1').value);
+  const sigma1 = parseFloat(document.getElementById('sigma1').value);
+  const mu2 = parseFloat(document.getElementById('mu2').value);
+  const sigma2 = parseFloat(document.getElementById('sigma2').value);
+  drawDistribution(mu1, sigma1, mu2, sigma2);
+  updateROC();
+}
+
+// 初次生成
+generateData();
+
+</script>
+</body>
+</html>

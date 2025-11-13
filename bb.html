@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>正态分布分界线灵敏度/特异度计算</title>
+<!-- 引入D3.js -->
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+  body { font-family: Arial, sans-serif; }
+  .controls { margin-bottom: 20px; }
+  input { width: 60px; }
+  svg { border: 1px solid #ccc; }
+  .line { stroke: red; cursor: ew-resize; stroke-width: 2px; }
+  .distribution { fill: none; stroke-width: 2px; }
+  .label { margin-top: 10px; }
+</style>
+</head>
+<body>
+
+<h2>正态分布分界线灵敏度/特异度计算</h2>
+<div class="controls">
+  <h3>分布参数</h3>
+<div>
+  <h4>正类分布（μ1，σ1）</h4>
+  μ1: <input type="number" id="mu1" value="3" step="0.1" /> 
+  σ1: <input type="number" id="sigma1" value="1" step="0.1" />
+</div>
+<div>
+  <h4>负类分布（μ2，σ2）</h4>
+  μ2: <input type="number" id="mu2" value="1" step="0.1" /> 
+  σ2: <input type="number" id="sigma2" value="1" step="0.1" />
+</div>
+<button id="updateBtn">更新分布</button>
+</div>
+
+<!-- 图表区域 -->
+<svg id="chart" width="800" height="500"></svg>
+
+<div class="label" id="results">
+  灵敏度（Sensitivity）：<span id="sensitivity"></span><br/>
+  特异度（Specificity）：<span id="specificity"></span>
+</div>
+
+<script>
+
+// 设置基本参数
+const width = 800;
+const height = 500;
+const margin = { top: 20, right: 30, bottom: 50, left: 50 };
+const svg = d3.select("#chart");
+
+// 初始化参数
+let mu1 = parseFloat(document.getElementById("mu1").value);
+let sigma1 = parseFloat(document.getElementById("sigma1").value);
+let mu2 = parseFloat(document.getElementById("mu2").value);
+let sigma2 = parseFloat(document.getElementById("sigma2").value);
+
+// 生成范围
+const xMin = Math.min(mu1 - 4*sigma1, mu2 - 4*sigma2) - 1;
+const xMax = Math.max(mu1 + 4*sigma1, mu2 + 4*sigma2) + 1;
+const xScale = d3.scaleLinear().domain([xMin, xMax]).range([margin.left, width - margin.right]);
+const yScale = d3.scaleLinear().domain([0, 1.2]).range([height - margin.bottom, margin.top]);
+
+// 生成x值
+const xValues = d3.range(xMin, xMax, (xMax - xMin) / 500);
+
+// 计算正态分布的概率密度函数
+function normalPDF(x, mu, sigma) {
+  return (1/(sigma*Math.sqrt(2*Math.PI))) * Math.exp(-0.5 * Math.pow((x - mu)/sigma, 2));
+}
+
+// 绘制正态分布图
+function drawDistributions() {
+  // 更新参数
+  mu1 = parseFloat(document.getElementById("mu1").value);
+  sigma1 = parseFloat(document.getElementById("sigma1").value);
+  mu2 = parseFloat(document.getElementById("mu2").value);
+  sigma2 = parseFloat(document.getElementById("sigma2").value);
+
+  // 重新定义x范围
+  const newXMin = Math.min(mu1 - 4*sigma1, mu2 - 4*sigma2) - 1;
+  const newXMax = Math.max(mu1 + 4*sigma1, mu2 + 4*sigma2) + 1;
+  xScale.domain([newXMin, newXMax]);
+  
+  // 更新x轴
+  svg.selectAll(".x-axis").remove();
+  svg.append("g")
+    .attr("class", "x-axis")
+    .attr("transform", `translate(0, ${height - margin.bottom})`)
+    .call(d3.axisBottom(xScale));
+  
+  // 计算数据
+  const dist1 = xValues.map(x => ({x: x, y: normalPDF(x, mu1, sigma1)}));
+  const dist2 = xValues.map(x => ({x: x, y: normalPDF(x, mu2, sigma2)}));
+  
+  // 删除旧线条
+  svg.selectAll(".distribution").remove();
+
+  // 绘制正类分布
+  svg.append("path")
+    .datum(dist1)
+    .attr("class", "distribution")
+    .attr("fill", "none")
+    .attr("stroke", "red")
+    .attr("stroke-width", 2)
+    .attr("d", d3.line()
+      .x(d => xScale(d.x))
+      .y(d => yScale(d.y))
+    );
+
+  // 绘制负类分布
+  svg.append("path")
+    .datum(dist2)
+    .attr("class", "distribution")
+    .attr("fill", "none")
+    .attr("stroke", "green")
+    .attr("stroke-width", 2)
+    .attr("d", d3.line()
+      .x(d => xScale(d.x))
+      .y(d => yScale(d.y))
+    );
+}
+
+// 初始化
+drawDistributions();
+
+// 线的位置（分界点）
+let boundaryX = (xMin + xMax) / 2;
+
+// 添加滑动线
+const sliderLine = svg.append("line")
+  .attr("class", "line")
+  .attr("x1", xScale(boundaryX))
+  .attr("y1", margin.top)
+  .attr("x2", xScale(boundaryX))
+  .attr("y2", height - margin.bottom);
+
+let isDragging = false;
+
+// 事件：拖动线
+svg.on("mousedown", (event) => {
+  const [mx, my] = d3.pointer(event);
+  const lineX = xScale(boundaryX);
+  // 判断是否点击在线上附近
+  if (Math.abs(mx - lineX) < 10 && my > margin.top && my < height - margin.bottom) {
+    isDragging = true;
+  }
+});
+
+svg.on("mouseup", () => {
+  isDragging = false;
+});
+
+svg.on("mousemove", (event) => {
+  if (isDragging) {
+    const [mx, my] = d3.pointer(event);
+    boundaryX = xScale.invert(mx);
+    // 更新线位置
+    sliderLine
+      .attr("x1", xScale(boundaryX))
+      .attr("x2", xScale(boundaryX));
+    // 计算并显示灵敏度和特异度
+    updateResults();
+  }
+});
+
+// 计算灵敏度和特异度
+function updateResults() {
+  // 计算敏感度
+  const sensitivity = 1 - cdf(boundaryX, mu1, sigma1);
+  // 计算特异度
+  const specificity = cdf(boundaryX, mu2, sigma2);
+  document.getElementById("sensitivity").innerText = sensitivity.toFixed(3);
+  document.getElementById("specificity").innerText = specificity.toFixed(3);
+}
+
+// 标准正态分布的CDF（利用误差函数）
+function cdf(x, mu, sigma) {
+  return 0.5 * (1 + erf((x - mu) / (sigma * Math.sqrt(2))));
+}
+
+// 误差函数近似实现
+function erf(x) {
+  // Abramowitz and Stegun公式 7.1.26 近似
+  const sign = (x >= 0) ? 1 : -1;
+  x = Math.abs(x);
+
+  const a1 =  0.254829592;
+  const a2 = -0.284496736;
+  const a3 =  1.421413741;
+  const a4 = -1.453152027;
+  const a5 =  1.061405429;
+  const p  =  0.3275911;
+
+  const t = 1.0/(1.0 + p * x);
+  const y = 1.0 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * Math.exp(-x * x);
+  return sign * y;
+}
+
+// 按钮：更新分布
+document.getElementById("updateBtn").addEventListener("click", () => {
+  drawDistributions();
+  // 重新设置线的位置（中间）
+  boundaryX = (xMin + xMax) / 2;
+  sliderLine
+    .attr("x1", xScale(boundaryX))
+    .attr("x2", xScale(boundaryX));
+  updateResults();
+});
+
+// 初始状态
+updateResults();
+
+</script>
+
+</body>
+</html>
